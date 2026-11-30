@@ -86,6 +86,10 @@
   .day.miss { background: var(--orange-soft); } .day.miss .v { color: var(--orange); }
   .day.miss::after { content: ''; position: absolute; top: 5px; right: 5px; width: 6px; height: 6px; border-radius: 50%; background: var(--orange); }
   .day.zero .v { opacity: .35; }
+  /* 実績は量で色分け（2がいつもの紺。ちがう日だけ目立つ） */
+  .day.act.a0 { background: #C9CED8; } .day.act.a0 .v { color: #3D4658; opacity: 1; } .day.act.a0 .dn { color: rgba(40,48,64,.6); }
+  .day.act.a1 { background: #1A9BA3; }
+  .day.act.a3 { background: #7C4DDB; }
   .day.today { outline: 2px solid var(--gold); outline-offset: 1px; }
   .day.goal { background: var(--gold) !important; box-shadow: none; }
   .day.goal .v { color: #3B2A00 !important; opacity: 1 !important; }
@@ -114,6 +118,8 @@
   .lg-d { background: #fff; box-shadow: inset 0 0 0 2px #D33A2C; } .lg-v { background: #2563C9; }
   .legend { display: flex; flex-wrap: wrap; gap: 6px 12px; margin-top: 12px; font-size: 11.5px; color: var(--sub); }
   .legend i { display: inline-block; width: 12px; height: 12px; border-radius: 4px; vertical-align: -1px; margin-right: 4px; }
+  .lg-acts i.la { width: 16px; height: 16px; border-radius: 5px; margin: 0 0 0 3px; font-style: normal; font-size: 10px; font-weight: 900; color: #fff; text-align: center; line-height: 16px; vertical-align: -3px; }
+  .la.a0 { background: #C9CED8; color: #3D4658 !important; } .la.a1 { background: #1A9BA3; } .la.a2 { background: var(--ink); } .la.a3 { background: #7C4DDB; }
   .lg-a { background: var(--ink); } .lg-p { background: #fff; box-shadow: inset 0 0 0 1.5px rgba(20,50,92,.25); }
   .lg-m { background: var(--orange-soft); box-shadow: inset 0 0 0 1.5px var(--orange); } .lg-g { background: var(--gold); }
 
@@ -174,7 +180,7 @@
 <script>
 (() => {
   'use strict';
-  const APP_VERSION = '1.1.0';
+  const APP_VERSION = '1.2.0';
   const DB_NAME = 'medigoal-db', STORE = 'kv', KEY = 'main';
   const $ = (id) => document.getElementById(id);
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -337,7 +343,7 @@
       const a = data.actual[k], p = data.plan[k];
       let cls = '', v = '';
       if (k < s.start) cls = 'pre';
-      else if (a != null) { cls = 'act'; v = a; }
+      else if (a != null) { cls = 'act a' + a; v = a; }
       else if (k < t && p != null) { cls = 'miss'; v = p; }
       else if (p != null) { cls = 'plan'; v = p; }
       if (v === 0) cls += ' zero';
@@ -355,7 +361,7 @@
     return `<div class="cal-h"><button class="icon-btn" data-mv="-1" aria-label="前の月">‹</button><b>${y}年${m}月</b><button class="icon-btn" data-mv="1" aria-label="次の月">›</button></div>
       ${jump.length ? `<div class="cal-jump">${jump.join('')}</div>` : ''}
       <div class="grid">${cells}</div>
-      <div class="legend"><span><i class="lg-a"></i>実績</span><span><i class="lg-p"></i>予定</span><span><i class="lg-m"></i>未入力（予定で計算）</span><span><i class="lg-g"></i>届く日</span><span><i class="lg-d"></i>もらいに行く期限</span><span><i class="lg-v"></i>通院</span></div>`;
+      <div class="legend"><span class="lg-acts">実績 <i class="la a0">0</i><i class="la a1">1</i><i class="la a2">2</i><i class="la a3">3</i></span><span><i class="lg-p"></i>予定</span><span><i class="lg-m"></i>未入力（予定で計算）</span><span><i class="lg-g"></i>届く日</span><span><i class="lg-d"></i>もらいに行く期限</span><span><i class="lg-v"></i>通院</span></div>`;
   }
   function bindCal(c) {
     const card = $('calCard');
