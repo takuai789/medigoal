@@ -101,6 +101,11 @@
   .day .fl.dlt { position: absolute; bottom: 2px; font-size: 8.5px; font-weight: 900; color: #D33A2C; }
   .day.act .fl.vt { color: #9CC1FF; } .day.act .fl.dlt { color: #FF9C92; }
   .day.dl { box-shadow: inset 0 0 0 2px #D33A2C !important; }
+  .day.off { background-image: repeating-linear-gradient(135deg, transparent 0 5px, rgba(0,0,0,.07) 5px 6px); }
+  .day.off .dn { text-decoration: line-through; text-decoration-thickness: 1.5px; }
+  .lg-o { background: #fff repeating-linear-gradient(135deg, transparent 0 3px, rgba(0,0,0,.18) 3px 4px); box-shadow: inset 0 0 0 1px var(--sep); }
+  .chips.wd button { font-size: 14px; height: 42px; }
+  .chips.wd button.on { background: #D33A2C; }
   .stock .st-h { display: flex; justify-content: space-between; align-items: center; }
   .stock .st-h b { font-size: 16px; font-weight: 900; color: var(--ink); }
   .stock .st-h button { border: 0; background: var(--blue-soft); color: var(--ink); font-size: 12px; font-weight: 700; border-radius: 999px; padding: 6px 12px; cursor: pointer; }
@@ -180,7 +185,7 @@
 <script>
 (() => {
   'use strict';
-  const APP_VERSION = '1.2.0';
+  const APP_VERSION = '1.3.0';
   const DB_NAME = 'medigoal-db', STORE = 'kv', KEY = 'main';
   const $ = (id) => document.getElementById(id);
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -210,7 +215,7 @@
   const idbPut = (v) => new Promise((res) => { try { const t = db.transaction(STORE, 'readwrite'); t.objectStore(STORE).put(v, KEY); t.oncomplete = () => res(true); t.onerror = () => res(false); } catch (_) { res(false); } });
 
   // data = { settings:{name,unit,target,start,before}, plan:{date:0-3}, actual:{date:0-3}, updatedAt }
-  const blank = () => ({ settings: { name: '', unit: '錠', target: 0, start: todayISO(), before: 0 }, plan: {}, actual: {}, stock: null, visits: {}, updatedAt: 0 });
+  const blank = () => ({ settings: { name: '', unit: '錠', target: 0, start: todayISO(), before: 0, offDays: [] }, plan: {}, actual: {}, stock: null, visits: {}, closed: {}, updatedAt: 0 });
   let data = blank();
   async function save() { data.updatedAt = Date.now(); await idbPut(data); }
 
@@ -244,6 +249,12 @@
   // stock = {date, amount}：その日の朝（飲む前）に家にある量。visits = {date: {amt?}}：通院予定日（もらう量は任意）
   // 毎日の消費は「実績 → なければ予定」。通院日にもらう量が入っていれば、その日の朝に足す。
   const doseOf = (d) => data.actual[d] != null ? data.actual[d] : (data.plan[d] || 0);
+  // 行けない日：毎週の曜日（settings.offDays）と、個別の休診日（data.closed）
+  const offDays = () => Array.isArray(data.settings.offDays) ? data.settings.offDays : [];
+  const isClosed = (d) => !!(data.closed && data.closed[d]);
+  const canGo = (d) => !offDays().includes(fromISO(d).getDay()) && !isClosed(d);
+  // d から前にさかのぼって、行ける日（見つからなければ d のまま）
+  const goableOnOrBefore = (d) => { for (let i = 0, x = d; i < 60; i++, x = addDays(x, -1)) if (canGo(x)) return x; return d; };
   const visitAmt = (d) => (data.visits[d] && +data.visits[d].amt) || 0;
   function stockInfo(goal) {
     const st = data.stock; if (!st || !st.date) return null;
@@ -259,7 +270,7 @@
       rem -= need; if (rem < 0) rem = 0;
     }
     if (now == null) now = st.date > t ? null : rem;
-    const deadline = short ? addDays(short, -1) : null;      // この日までにもらう
+    const deadline = short ? goableOnOrBefore(addDays(short, -1)) : null;      // この日までにもらう（行けない日は前の行ける日へ）
     const nextVisit = Object.keys(data.visits).sort().find(d => d >= t) || null;
     const enoughToGoal = !short || (goal && short > goal);
     return { now, short, deadline, nextVisit, enoughToGoal };
@@ -315,7 +326,7 @@
       const dl = si.enoughToGoal ? `<div class="st-dl ok">${Object.keys(data.visits).some(d => d >= data.stock.date && visitAmt(d)) ? '通院でもらう分を含めて、' : 'いまの薬で、'}${c.goal ? '目標に届くまで足ります' : '入っている予定のあいだは足ります'}</div>`
         : si.short && si.short <= t ? `<div class="st-dl ng">${si.short === t ? '今日の分' : mdw(si.short) + 'の分'}から足りません。早めにもらいに行きましょう</div>`
         : `<div class="st-dl">${mdw(si.deadline)} までにもらいに行く<span>あと ${diffDays(t, si.deadline)} 日</span></div>`;
-      const nv = si.nextVisit ? `<div class="st-row"><span>次の通院</span><b class="${late ? 'ng' : ''}">${mdw(si.nextVisit)}${visitAmt(si.nextVisit) ? `（${fmtN(visitAmt(si.nextVisit))}${u}もらう）` : ''}</b></div>${late ? `<div class="st-warn">通院の予定が期限より後です。前倒しを検討してください</div>` : ''}`
+      const nv = si.nextVisit ? `<div class="st-row"><span>次の通院</span><b class="${late ? 'ng' : ''}">${mdw(si.nextVisit)}${visitAmt(si.nextVisit) ? `（${fmtN(visitAmt(si.nextVisit))}${u}もらう）` : ''}</b></div>${late ? `<div class="st-warn">通院の予定が期限より後です。前倒しを検討してください</div>` : ''}${!canGo(si.nextVisit) ? `<div class="st-warn">次の通院の日が「行けない日」になっています</div>` : ''}`
         : `<div class="st-row"><span>次の通院</span><b class="dim">未定（カレンダーの日をタップして入れる）</b></div>`;
       stock = `<div class="card stock"><div class="st-h"><b>家にある薬</b><button id="stockBtn">在庫を直す</button></div>
         <div class="st-row"><span>いまの残り（目安）</span><b>${si.now == null ? '—' : fmtN(si.now) + u}</b></div>
@@ -351,6 +362,7 @@
       if (k === c.goal) cls += ' goal';
       const isV = !!data.visits[k], isD = si && !si.enoughToGoal && k === si.deadline;
       if (isD) cls += ' dl';
+      if (!canGo(k) && k >= t) cls += ' off';
       const lab = k === c.goal ? '<span class="fl">GOAL</span>' : isV ? '<span class="fl vt">通院</span>' : isD ? '<span class="fl dlt">期限</span>' : '';
       if (lab) cls += ' lab';
       cells += `<button class="day ${cls}" data-day="${k}"><span class="dn">${d}</span><span class="v">${v}</span>${lab}</button>`;
@@ -361,7 +373,7 @@
     return `<div class="cal-h"><button class="icon-btn" data-mv="-1" aria-label="前の月">‹</button><b>${y}年${m}月</b><button class="icon-btn" data-mv="1" aria-label="次の月">›</button></div>
       ${jump.length ? `<div class="cal-jump">${jump.join('')}</div>` : ''}
       <div class="grid">${cells}</div>
-      <div class="legend"><span class="lg-acts">実績 <i class="la a0">0</i><i class="la a1">1</i><i class="la a2">2</i><i class="la a3">3</i></span><span><i class="lg-p"></i>予定</span><span><i class="lg-m"></i>未入力（予定で計算）</span><span><i class="lg-g"></i>届く日</span><span><i class="lg-d"></i>もらいに行く期限</span><span><i class="lg-v"></i>通院</span></div>`;
+      <div class="legend"><span class="lg-acts">実績 <i class="la a0">0</i><i class="la a1">1</i><i class="la a2">2</i><i class="la a3">3</i></span><span><i class="lg-p"></i>予定</span><span><i class="lg-m"></i>未入力（予定で計算）</span><span><i class="lg-g"></i>届く日</span><span><i class="lg-d"></i>もらいに行く期限</span><span><i class="lg-v"></i>通院</span><span><i class="lg-o"></i>行けない日</span></div>`;
   }
   function bindCal(c) {
     const card = $('calCard');
@@ -415,10 +427,18 @@
          <div class="hint">${a == null && d < t && p != null ? `未入力のあいだは、予定どおり ${p}${u} 飲んだとして計算します。` : '単位は' + u + '。'}</div>`}
         <div class="lbl">通院（薬をもらいに行く）</div>
         <div class="chips" id="dVis"><button class="txt ${data.visits[d] ? '' : 'on'}" data-v="0">なし</button><button class="txt ${data.visits[d] ? 'on' : ''}" data-v="1">この日に行く</button></div>
+        ${offDays().includes(fromISO(d).getDay()) ? `<div class="hint">毎週${WD[fromISO(d).getDay()]}曜日は「行けない曜日」です（設定で変えられます）。</div>` : ''}
+        <div class="lbl">この日の休診</div>
+        <div class="chips" id="dClosed"><button class="txt ${isClosed(d) ? '' : 'on'}" data-c="0">ふつう</button><button class="txt ${isClosed(d) ? 'on' : ''}" data-c="1">休診日・行けない</button></div>
         ${data.visits[d] ? `<div class="field" style="margin-top:8px"><label>もらう量（わかれば）</label><input id="dVamt" type="number" inputmode="decimal" value="${visitAmt(d) || ''}" placeholder="—"><span class="u">${u}</span></div>
         <div class="hint">もらう量を入れると、その日から在庫に足して次の期限を計算します。</div>` : ''}`);
       $('dVis').querySelectorAll('button').forEach(b => b.onclick = async () => {
         if (b.dataset.v === '1') { if (!data.visits[d]) data.visits[d] = {}; } else delete data.visits[d];
+        await save(); render(); draw();
+      });
+      $('dClosed').querySelectorAll('button').forEach(b => b.onclick = async () => {
+        if (!data.closed) data.closed = {};
+        if (b.dataset.c === '1') data.closed[d] = true; else delete data.closed[d];
         await save(); render(); draw();
       });
       const va = $('dVamt');
@@ -513,6 +533,9 @@
       <div class="field"><label>数えはじめる日</label><input id="sStart" type="date" value="${s.start}"></div>
       <div class="field"><label>それより前に飲んだ量</label><input id="sBefore" type="number" inputmode="decimal" value="${+s.before || ''}" placeholder="0"><span class="u" id="sU2">${esc(s.unit || '錠')}</span></div>
       <div class="hint">「数えはじめる日」から、予定と実績を合計して目標に届く日を出します。途中から使う場合は、それまでに飲んだ量を入れておけます。</div>
+      <div class="lbl">通院に行けない曜日</div>
+      <div class="chips wd" id="sOff">${WD.map((w, i) => `<button class="${offDays().includes(i) ? 'on' : ''}" data-w="${i}">${w}</button>`).join('')}</div>
+      <div class="hint">選んだ曜日はカレンダーで斜線になり、「もらいに行く期限」はその前の行ける日になります。祝日などの休診日は、カレンダーの日をタップして入れられます。</div>
       <button class="save" id="sSave">保存する</button>
       <div class="lbl">バックアップ</div>
       <button class="sub-btn" id="sExp">書き出す（JSON）</button>
@@ -521,11 +544,16 @@
       <div class="ver">メディゴール v${APP_VERSION}</div>`);
     $('sUnit').oninput = () => { $('sU').textContent = $('sUnit').value || '錠'; $('sU2').textContent = $('sUnit').value || '錠'; };
     $('sClose').onclick = closeSheet;
+    let offDraft = offDays().slice();
+    $('sOff').querySelectorAll('button').forEach(b => b.onclick = () => {
+      const w = +b.dataset.w; offDraft = offDraft.includes(w) ? offDraft.filter(x => x !== w) : offDraft.concat(w).sort();
+      b.classList.toggle('on', offDraft.includes(w));
+    });
     $('sSave').onclick = async () => {
       const target = parseFloat($('sTarget').value);
       if (!(target > 0)) { toast('目標量を入れてください'); return; }
       if (!$('sStart').value) { toast('数えはじめる日を選んでください'); return; }
-      data.settings = { name: $('sName').value.trim(), unit: $('sUnit').value.trim() || '錠', target, start: $('sStart').value, before: parseFloat($('sBefore').value) || 0 };
+      data.settings = { name: $('sName').value.trim(), unit: $('sUnit').value.trim() || '錠', target, start: $('sStart').value, before: parseFloat($('sBefore').value) || 0, offDays: offDraft };
       await save(); closeSheet(); render(); toast('保存しました');
     };
     $('sExp').onclick = exportJSON;
@@ -551,8 +579,10 @@
       if (!d || !d.settings) { toast('メディゴールのバックアップではありません'); return; }
       if (!confirm('いまのデータをバックアップの内容で置きかえますか？')) return;
       const s = d.settings;
-      data = { settings: { name: String(s.name || ''), unit: String(s.unit || '錠'), target: +s.target || 0, start: /^\d{4}-\d{2}-\d{2}$/.test(s.start) ? s.start : todayISO(), before: +s.before || 0 },
+      data = { settings: { name: String(s.name || ''), unit: String(s.unit || '錠'), target: +s.target || 0, start: /^\d{4}-\d{2}-\d{2}$/.test(s.start) ? s.start : todayISO(), before: +s.before || 0,
+          offDays: Array.isArray(s.offDays) ? s.offDays.filter(x => Number.isInteger(x) && x >= 0 && x <= 6) : [] },
         plan: okMap(d.plan), actual: okMap(d.actual),
+        closed: Object.fromEntries(Object.keys(d.closed || {}).filter(k => /^\d{4}-\d{2}-\d{2}$/.test(k)).map(k => [k, true])),
         stock: d.stock && /^\d{4}-\d{2}-\d{2}$/.test(d.stock.date) && +d.stock.amount >= 0 ? { date: d.stock.date, amount: +d.stock.amount } : null,
         visits: okVisits(d.visits), updatedAt: Date.now() };
       await save(); closeSheet(); calMonth = null; render(); toast('取りこみました');
