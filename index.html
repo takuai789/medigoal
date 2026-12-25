@@ -54,6 +54,11 @@
   .sugg .s-btns { display: flex; gap: 8px; }
   .sugg button { flex: 1; border: 1.5px solid #2563C9; background: #EEF3FD; color: #1D4FA8; border-radius: 12px; padding: 9px 8px; font: inherit; font-weight: 900; font-size: 14px; cursor: pointer; line-height: 1.35; }
   .sugg button small { display: block; font-size: 11px; font-weight: 700; opacity: .75; }
+  .strip-avg { display: flex; align-items: baseline; gap: 8px; margin-top: 8px; }
+  .strip-avg span { font-size: 12.5px; font-weight: 700; color: var(--sub); }
+  .strip-avg b { font-size: 28px; font-weight: 900; line-height: 1.2; color: var(--ink); }
+  .strip-avg b i { font-style: normal; font-size: 13px; font-weight: 700; margin-left: 2px; }
+  .strip-avg small { margin-left: auto; font-size: 11.5px; line-height: 1.5; color: var(--sub); text-align: right; }
   .strip-h { display: flex; justify-content: space-between; align-items: baseline; }
   .strip-h b { font-size: 14px; color: var(--ink); }
   .strip-h span { font-size: 12px; color: var(--sub); }
@@ -227,7 +232,7 @@
 <script>
 (() => {
   'use strict';
-  const APP_VERSION = '1.5.0';
+  const APP_VERSION = '1.6.0';
   const DB_NAME = 'medigoal-db', STORE = 'kv', KEY = 'main';
   const $ = (id) => document.getElementById(id);
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -439,7 +444,13 @@
       cells += `<i class="${cls}${d === t ? ' today' : ''}" title="${d}"></i>`;
     }
     if (!ok && !less && !more) return '';
+    // 1日平均：今日は記録があるときだけ入れる。未入力の過去日は予定どおりで数える
+    const from = s.start > start ? s.start : start, to = data.actual[t] != null ? t : addDays(t, -1);
+    let sum = 0, n = 0;
+    for (let d = from; d <= to; d = addDays(d, 1)) { sum += doseOf(d); n++; }
+    const avg = n ? `<div class="strip-avg"><span>1日平均</span><b>${fmtN(sum / n)}<i>${u}</i></b><small>${n}日で合計 ${fmtN(sum)}${u}${none ? '<br>未入力の日は予定どおりで計算' : ''}</small></div>` : '';
     return `<div class="card"><div class="strip-h"><b>最近4週間</b><span>${mdw(start)}〜今日</span></div>
+      ${avg}
       <div class="strip-wk">${wk.map(w => `<span>${w}</span>`).join('')}</div>
       <div class="strip">${cells}</div>
       <div class="strip-sum"><span><i style="background:#1E9E62"></i>予定どおり ${ok}日</span><span><i style="background:#E8772E"></i>少なめ ${less}日</span><span><i style="background:#2563C9"></i>多め ${more}日</span>${none ? `<span><i style="background:#fff;box-shadow:inset 0 0 0 1.5px #E3E6ED"></i>未入力 ${none}日</span>` : ''}</div></div>`;
