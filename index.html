@@ -54,6 +54,22 @@
   .sugg .s-btns { display: flex; gap: 8px; }
   .sugg button { flex: 1; border: 1.5px solid #2563C9; background: #EEF3FD; color: #1D4FA8; border-radius: 12px; padding: 9px 8px; font: inherit; font-weight: 900; font-size: 14px; cursor: pointer; line-height: 1.35; }
   .sugg button small { display: block; font-size: 11px; font-weight: 700; opacity: .75; }
+  .row2 .field, .row2 .field + .field { margin-top: 0; }
+  .quick button.on { background: var(--ink); color: #fff; }
+  .cp-x { border: 0; background: none; color: var(--sub); font-size: 12px; font-weight: 700; padding: 6px 0 6px 12px; margin: -6px 0; cursor: pointer; }
+  .cps { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px; }
+  .cp { min-width: 0; border-radius: 14px; padding: 11px 12px; background: var(--bg); }
+  .cp.on { box-shadow: inset 0 0 0 2px var(--ink); }
+  .cp-k { display: flex; align-items: center; justify-content: space-between; font-size: 12.5px; font-weight: 900; color: var(--ink); }
+  .cp-k em { font-style: normal; font-size: 10.5px; background: var(--ink); color: #fff; border-radius: 999px; padding: 1px 8px; }
+  .cp b { display: block; margin-top: 3px; font-size: 23px; font-weight: 900; line-height: 1.35; color: var(--ink); white-space: nowrap; }
+  .cp b i { font-style: normal; font-size: 12.5px; }
+  .cp b.ng { font-size: 18px; color: #D33A2C; }
+  .cp span { display: block; font-size: 11.5px; line-height: 1.6; color: var(--sub); }
+  .cp-line { margin-top: 10px; background: var(--gold-soft); color: var(--gold-ink); border-radius: 12px; padding: 9px 12px; font-size: 13px; font-weight: 700; text-align: center; }
+  .cp-btns { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px; }
+  .cp-btns button { border: 0; border-radius: 12px; padding: 12px 4px; font-size: 13px; font-weight: 700; background: var(--blue-soft); color: var(--ink); cursor: pointer; }
+  .cp-btns button.pri { background: var(--ink); color: #fff; }
   .strip-avg { display: flex; align-items: baseline; gap: 8px; margin-top: 8px; }
   .strip-avg span { font-size: 12.5px; font-weight: 700; color: var(--sub); }
   .strip-avg b { font-size: 28px; font-weight: 900; line-height: 1.2; color: var(--ink); }
@@ -232,7 +248,7 @@
 <script>
 (() => {
   'use strict';
-  const APP_VERSION = '1.6.0';
+  const APP_VERSION = '1.7.0';
   const DB_NAME = 'medigoal-db', STORE = 'kv', KEY = 'main';
   const $ = (id) => document.getElementById(id);
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -299,6 +315,48 @@
       if (pace > 0) paceGoal = addDays(data.actual[t] != null ? t : addDays(t, -1), Math.ceil((target - taken) / pace));
     }
     return { target, taken, missing, goal, shortage, planEnd: lastKey, pace, paceGoal };
+  }
+
+  // ---------- 2つの予定（A / B） ----------
+  // data.plan はいつも「使用中の予定」。もう片方は data.planAlt（今日以降だけ使う）、使用中がどちらかは data.planSlot。
+  // 今日より前の予定は共通なので、切り替えても「今日までに飲んだ量」は変わらない。
+  const slot = () => data.planSlot === 'B' ? 'B' : 'A';
+  const otherSlot = () => slot() === 'A' ? 'B' : 'A';
+  const hasAlt = () => !!data.planAlt;
+  const splitPlan = (m, t, future) => Object.fromEntries(Object.entries(m || {}).filter(([d]) => future ? d >= t : d < t));
+  const altPlan = (base) => { const t = todayISO(); return { ...splitPlan(data.plan, t, false), ...splitPlan(base || data.planAlt, t, true) }; };
+  function withPlan(plan, fn) { const keep = data.plan; data.plan = plan; try { return fn(); } finally { data.plan = keep; } }
+  // 目標に届くまでの1日平均（これからの分）
+  function aheadAvg(c) {
+    const t = todayISO(), from = data.actual[t] != null ? addDays(t, 1) : t, to = c.goal || c.planEnd;
+    let sum = 0, n = 0; for (let d = from; d <= to; d = addDays(d, 1)) { sum += doseOf(d); n++; }
+    return n ? sum / n : null;
+  }
+  async function switchPlan() {
+    const t = todayISO(), next = altPlan();
+    data.planAlt = splitPlan(data.plan, t, true); data.plan = next; data.planSlot = otherSlot();
+    await save(); render(); toast(`予定${slot()}に切り替えました`);
+  }
+  async function dropAlt() {
+    if (!confirm(`予定${otherSlot()}を消して、使用中の予定${slot()}だけにしますか？（実績は残ります）`)) return;
+    delete data.planAlt; delete data.planSlot; await save(); render(); toast('予定を1つにしました');
+  }
+  function compareHTML(c, u) {
+    if (!hasAlt() || c.taken >= c.target) return '';
+    const t = todayISO(), cur = { k: slot(), c, avg: aheadAvg(c) };
+    const alt = withPlan(altPlan(), () => { const x = compute(); return { k: otherSlot(), c: x, avg: aheadAvg(x) }; });
+    const cell = (x, on) => {
+      const g = x.c.goal && fromISO(x.c.goal);
+      return `<div class="cp ${on ? 'on' : ''}"><div class="cp-k">予定${x.k}${on ? '<em>使用中</em>' : ''}</div>
+        ${g ? `<b>${g.getMonth() + 1}/${g.getDate()}<i>（${WD[g.getDay()]}）</i></b><span>${g.getFullYear() !== new Date().getFullYear() ? g.getFullYear() + '年・' : ''}あと ${diffDays(t, x.c.goal)} 日</span>` : `<b class="ng">届きません</b><span>あと ${fmtN(x.c.shortage)}${u} 足りない</span>`}
+        <span>${x.avg == null ? '' : `これから1日平均 ${fmtN(x.avg)}${u}`}</span></div>`;
+    };
+    const pair = cur.k === 'A' ? cell(cur, true) + cell(alt, false) : cell(alt, false) + cell(cur, true);
+    let line = '';
+    if (cur.c.goal && alt.c.goal) { const g = diffDays(alt.c.goal, cur.c.goal); line = g === 0 ? 'どちらも同じ日に届きます' : `予定${g > 0 ? alt.k : cur.k}のほうが ${Math.abs(g)}日はやく届きます`; }
+    return `<div class="card"><div class="strip-h"><b>予定をくらべる</b><button class="cp-x" id="altDrop">予定${alt.k}を消す</button></div>
+      <div class="cps">${pair}</div>${line ? `<div class="cp-line">${line}</div>` : ''}
+      <div class="cp-btns"><button id="altEdit">予定${alt.k}を直す</button><button id="altSwitch" class="pri">予定${alt.k}に切り替える</button></div></div>`;
   }
 
   // ---------- 在庫 ----------
@@ -391,11 +449,14 @@
         ${dl}${nv}${(() => { const sg = suggestVisits(si); return sg.length ? `<div class="sugg"><div class="s-h">通院のおすすめ日（タップで予定に入れる）</div><div class="s-btns">${sg.map(x => `<button data-sugg="${x.d}">${mdw(x.d)}<small>${x.note}</small></button>`).join('')}</div></div>` : ''; })()}</div>`;
     }
     if (!calMonth) calMonth = t.slice(0, 7);
-    main.innerHTML = hero + today + miss + stock + stripHTML(u) + `<div class="card" id="calCard">${calHTML(c)}</div>
-      <button class="big-btn" id="bulkBtn">まとめて予定を入れる</button>`;
+    main.innerHTML = hero + compareHTML(c, u) + today + miss + stock + stripHTML(u) + `<div class="card" id="calCard">${calHTML(c)}</div>
+      <button class="big-btn" id="bulkBtn">まとめて予定を入れる</button>
+      ${!hasAlt() && c.taken < c.target && Object.keys(data.plan).some(d => d >= t) ? '<button class="sub-btn" id="altNew">もう1つの予定を作ってくらべる</button>' : ''}`;
+    const on = (id, f) => { const b = $(id); if (b) b.onclick = f; };
+    on('altNew', () => openBulk('B')); on('altEdit', () => openBulk(otherSlot())); on('altSwitch', switchPlan); on('altDrop', dropAlt);
     main.querySelectorAll('[data-dose]').forEach(b => b.onclick = () => setActual(t, +b.dataset.dose));
-    const hb = $('heroBulk'); if (hb) hb.onclick = openBulk;
-    $('bulkBtn').onclick = openBulk;
+    const hb = $('heroBulk'); if (hb) hb.onclick = () => openBulk();
+    $('bulkBtn').onclick = () => openBulk();
     const fm = $('fillMiss'); if (fm) fm.onclick = fillMissing;
     $('stockBtn').onclick = openStock;
     main.querySelectorAll('[data-sugg]').forEach(b => b.onclick = async () => {
@@ -533,7 +594,7 @@
       const future = d > t;
       openSheet(`<div class="sh-h"><b>${ymdw(d)}</b><button id="dDone">完了</button></div>
         ${d < s.start ? `<div class="hint">数えはじめる日（${mdw(s.start)}）より前の日です。記録しても計算には入りません。</div>` : ''}
-        <div class="lbl">予定</div>
+        <div class="lbl">予定${hasAlt() ? `${slot()}（使用中）` : ''}</div>
         <div class="chips" id="dPlan">${[0, 1, 2, 3].map(n => `<button data-n="${n}" class="${p === n ? 'on' : ''}">${n}</button>`).join('')}<button class="txt ${p == null ? 'on' : ''}" data-n="x">なし</button></div>
         <div class="lbl">実績（飲んだ量）</div>
         ${future ? `<div class="hint">まだ来ていない日です。実績はその日になってから入れられます。</div>` :
@@ -572,48 +633,74 @@
     draw();
   }
 
-  function openBulk() {
+  function openBulk(target) {
+    const which = target || slot(), isAlt = which !== slot(), isNew = isAlt && !hasAlt();
+    // 直す対象の予定（使用中でないほうは、使用中の予定をもとに作る）
+    const work = () => isAlt ? altPlan(isNew ? data.plan : null) : { ...data.plan };
+    let auto = isAlt;   // 「届くまで」：おわりの日を、目標に届く日に合わせる
     const s = data.settings, u = esc(s.unit || '錠'), t = todayISO();
-    const c0 = compute();
+    const c0 = withPlan(work(), compute);
     let from = t < s.start ? s.start : t;
     // 予定の続きから入れやすいように、最後の予定の翌日を初期値に
-    if (c0.planEnd >= from && Object.keys(data.plan).length) from = addDays(c0.planEnd, 1);
+    if (!isAlt && c0.planEnd >= from && Object.keys(data.plan).length) from = addDays(c0.planEnd, 1);
     let to = addDays(from, 29), n = 1;
-    openSheet(`<div class="sh-h"><b>まとめて予定を入れる</b><button id="bClose">閉じる</button></div>
+    openSheet(`<div class="sh-h"><b>${isNew ? 'もう1つの予定を作る' : 'まとめて予定を入れる'}</b><button id="bClose">閉じる</button></div>
+      ${hasAlt() ? `<div class="chips" id="bSlot">${['A', 'B'].map(k => `<button class="txt ${k === which ? 'on' : ''}" data-s="${k}">予定${k}${k === slot() ? '（使用中）' : ''}</button>`).join('')}</div>` : ''}
       <div class="lbl">期間</div>
       <div class="row2"><div class="field"><label>はじめ</label><input type="date" id="bFrom" value="${from}"></div><div class="field"><label>おわり</label><input type="date" id="bTo" value="${to}"></div></div>
-      <div class="quick" id="bLen"><button data-len="7">1週間</button><button data-len="14">2週間</button><button data-len="30">30日</button><button data-len="60">60日</button><button data-len="90">90日</button></div>
+      <div class="quick" id="bLen"><button data-len="7">1週間</button><button data-len="14">2週間</button><button data-len="30">30日</button><button data-len="60">60日</button><button data-len="90">90日</button><button data-len="goal">目標に届くまで</button></div>
       <div class="lbl">1日に飲む量</div>
       <div class="chips" id="bN">${[0, 1, 2, 3].map(k => `<button data-n="${k}" class="${k === n ? 'on' : ''}">${k}</button>`).join('')}</div>
       <div class="preview" id="bPrev"></div>
-      <div class="hint">期間内にすでに入っている予定は上書きします。実績はそのまま残ります。あとから1日ずつ変えることもできます。</div>
-      <button class="save" id="bSave">この予定を入れる</button>
-      <button class="sub-btn danger" id="bClear">この期間の予定を消す</button>`);
+      <div class="hint">${isNew ? 'いまの予定Aと同じ内容から始めて、選んだ期間だけこの量に変えます。くらべるだけなので、切り替えるまで予定Aはそのままです。' : '期間内にすでに入っている予定は上書きします。'}実績はそのまま残ります。あとから1日ずつ変えることもできます。</div>
+      <button class="save" id="bSave">${isNew ? '予定Bを作る' : 'この予定を入れる'}</button>
+      ${isNew ? '' : '<button class="sub-btn danger" id="bClear">この期間の予定を消す</button>'}`);
+    // その量で続けたとき、目標に届く日
+    const reach = (f) => {
+      if (!f || !n) return null;
+      return withPlan(work(), () => {
+        let cum = +s.before || 0;
+        for (let d = s.start; d < f; d = addDays(d, 1)) cum += doseOf(d);
+        for (let d = f, i = 0; i < 1500; i++, d = addDays(d, 1)) { cum += data.actual[d] != null ? data.actual[d] : n; if (cum >= +s.target) return d; }
+        return null;
+      });
+    };
+    const store = (p) => { if (isAlt) { data.planAlt = splitPlan(p, t, true); if (!data.planSlot) data.planSlot = 'A'; } else data.plan = p; };
+    const ready = () => {
+      if (!from || !to || to < from) { toast('期間を正しく選んでください'); return false; }
+      if (isAlt && from < t) { toast('くらべる予定は今日以降で選んでください'); return false; }
+      return true;
+    };
     const prev = () => {
-      from = $('bFrom').value; to = $('bTo').value;
+      from = $('bFrom').value;
+      if (auto) { const g = reach(from); if (g) $('bTo').value = g; }
+      to = $('bTo').value;
+      $('bLen').querySelector('[data-len="goal"]').classList.toggle('on', auto);
       const el = $('bPrev');
       if (!from || !to || to < from) { el.textContent = '期間を正しく選んでください'; return; }
       const days = diffDays(from, to) + 1;
       // 入れた場合の達成日を試算
-      const backup = { ...data.plan };
-      for (let d = from; d <= to; d = addDays(d, 1)) data.plan[d] = n;
-      const c = compute(); data.plan = backup;
+      const p = work(); for (let d = from; d <= to; d = addDays(d, 1)) p[d] = n;
+      const c = withPlan(p, compute);
       el.innerHTML = `${days}日 × ${n}${u} = ${fmtN(days * n)}${u}<br>${c.taken >= c.target ? 'もう目標に届いています' : c.goal ? `→ 目標に届く日は <b>${ymdw(c.goal)}</b>` : `→ まだ ${fmtN(c.shortage)}${u} 足りません`}`;
     };
-    $('bFrom').onchange = prev; $('bTo').onchange = prev;
-    $('bLen').querySelectorAll('button').forEach(b => b.onclick = () => { $('bTo').value = addDays($('bFrom').value || from, +b.dataset.len - 1); prev(); });
+    $('bFrom').onchange = prev; $('bTo').onchange = () => { auto = false; prev(); };
+    if ($('bSlot')) $('bSlot').querySelectorAll('button').forEach(b => b.onclick = () => openBulk(b.dataset.s));
+    $('bLen').querySelectorAll('button').forEach(b => b.onclick = () => { auto = b.dataset.len === 'goal'; if (auto && !n) toast('1日に飲む量を選んでください'); if (!auto) $('bTo').value = addDays($('bFrom').value || from, +b.dataset.len - 1); prev(); });
     $('bN').querySelectorAll('button').forEach(b => b.onclick = () => { n = +b.dataset.n; $('bN').querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b)); prev(); });
     $('bClose').onclick = closeSheet;
     $('bSave').onclick = async () => {
-      if (!from || !to || to < from) { toast('期間を正しく選んでください'); return; }
-      for (let d = from; d <= to; d = addDays(d, 1)) data.plan[d] = n;
-      await save(); closeSheet(); calMonth = from.slice(0, 7); render(); toast(`${diffDays(from, to) + 1}日分の予定を入れました`);
+      if (!ready()) return;
+      const p = work(); for (let d = from; d <= to; d = addDays(d, 1)) p[d] = n;
+      store(p); await save(); closeSheet(); if (!isAlt) calMonth = from.slice(0, 7); render();
+      toast(isNew ? '予定Bを作りました' : `${isAlt ? `予定${which}に` : ''}${diffDays(from, to) + 1}日分の予定を入れました`);
+      if (isNew) window.scrollTo({ top: 0, behavior: 'smooth' });
     };
-    $('bClear').onclick = async () => {
-      if (!from || !to || to < from) { toast('期間を正しく選んでください'); return; }
+    if ($('bClear')) $('bClear').onclick = async () => {
+      if (!ready()) return;
       if (!confirm(`${mdw(from)}〜${mdw(to)} の予定を消しますか？（実績は残ります）`)) return;
-      for (let d = from; d <= to; d = addDays(d, 1)) delete data.plan[d];
-      await save(); closeSheet(); render(); toast('予定を消しました');
+      const p = work(); for (let d = from; d <= to; d = addDays(d, 1)) delete p[d];
+      store(p); await save(); closeSheet(); render(); toast('予定を消しました');
     };
     prev();
   }
@@ -750,6 +837,7 @@
       data = { settings: { name: String(s.name || ''), unit: String(s.unit || '錠'), target: +s.target || 0, start: /^\d{4}-\d{2}-\d{2}$/.test(s.start) ? s.start : todayISO(), before: +s.before || 0,
           offDays: Array.isArray(s.offDays) ? s.offDays.filter(x => Number.isInteger(x) && x >= 0 && x <= 6) : [] },
         plan: okMap(d.plan), actual: okMap(d.actual),
+        ...(d.planAlt && typeof d.planAlt === 'object' ? { planAlt: okMap(d.planAlt), planSlot: d.planSlot === 'B' ? 'B' : 'A' } : {}),
         memos: Array.isArray(d.memos) ? d.memos.filter(m => m && typeof m.text === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(m.date)).map(m => ({ id: String(m.id || Math.random().toString(36).slice(2)), date: m.date, text: m.text, updatedAt: +m.updatedAt || Date.now() })) : [],
         closed: Object.fromEntries(Object.keys(d.closed || {}).filter(k => /^\d{4}-\d{2}-\d{2}$/.test(k)).map(k => [k, true])),
         stock: d.stock && /^\d{4}-\d{2}-\d{2}$/.test(d.stock.date) && +d.stock.amount >= 0 ? { date: d.stock.date, amount: +d.stock.amount } : null,
