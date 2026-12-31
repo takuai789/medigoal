@@ -228,8 +228,50 @@
   .memo-item .mt { margin-top: 4px; font-size: 14.5px; color: var(--text); line-height: 1.6; white-space: pre-wrap; word-break: break-word; }
   .memo-empty { text-align: center; color: var(--faint); font-size: 13px; margin-top: 28px; line-height: 1.7; }
 </style>
+<style>/* 画面の端まで引っぱっても弾まないようにする */ html, body, .sheet { overscroll-behavior-y: none; }</style>
+<style>
+  .dlg-bg { position: fixed; inset: 0; z-index: 9000; background: rgba(20,26,36,.45); display: flex; align-items: center; justify-content: center; padding: 24px; }
+  .dlg { width: 100%; max-width: 330px; background: #fff; color: #1c1c1e; border-radius: 18px; padding: 20px 20px 10px; }
+  .dlg p { font-size: 15.5px; font-weight: 700; line-height: 1.6; margin: 0 0 4px; white-space: pre-line; } .dlg small { display: block; font-size: 13px; line-height: 1.6; color: #6b6b70; }
+  .dlg div { display: flex; justify-content: flex-end; gap: 4px; margin-top: 8px; }
+  .dlg button { border: 0; background: none; font-weight: 700; font-size: 15px; padding: 10px 12px; color: #6b6b70; cursor: pointer; } .dlg button.y { color: #1c1c1e; } .dlg button.y.del { color: #c0392b; }
+</style>
+<script>/* iPhoneが容量不足のときに保存データを消さないよう、端末にお願いしておく */try{navigator.storage&&navigator.storage.persist&&navigator.storage.persisted().then(function(p){if(!p)navigator.storage.persist().catch(function(){})}).catch(function(){})}catch(e){}</script>
 </head>
 <body>
+<script>
+/* 共通：読みこみ・保存に失敗したら、画面の上で知らせる（2026-12） */
+(function () {
+  function tell(kind) {
+    if (document.getElementById('sv-fail') || !document.body) return;
+    var el = document.createElement('div'); el.id = 'sv-fail'; el.setAttribute('role', 'alert');
+    el.setAttribute('style', 'position:fixed;left:12px;right:12px;margin:0 auto;max-width:420px;box-sizing:border-box;top:calc(env(safe-area-inset-top,0px) + 10px);z-index:99999;padding:14px 16px 10px;border-radius:16px;background:#fff;color:#1c1c1e;font:600 14px/1.6 -apple-system,BlinkMacSystemFont,"Hiragino Sans",sans-serif;text-align:left;box-shadow:0 10px 34px rgba(0,0,0,.32)');
+    var b = 'border:0;background:none;padding:9px 12px;font:700 15px -apple-system,sans-serif;cursor:pointer;';
+    el.innerHTML = '<div>' + (kind === 'load' ? '記録を読みこめませんでした。このまま入力せず、アプリを開き直してください。' : '保存できませんでした。開き直してから、もう一度入れてください。') + '</div><div style="display:flex;justify-content:flex-end;margin-top:4px"><button type="button" style="' + b + 'color:#6b6b70">閉じる</button><button type="button" style="' + b + 'color:#0a58ca">開き直す</button></div>';
+    var bs = el.querySelectorAll('button');
+    bs[0].onclick = function () { el.remove(); }; bs[1].onclick = function () { location.reload(); };
+    document.body.appendChild(el);
+  }
+  window.svFail = tell;
+  try {
+    var tx = IDBDatabase.prototype.transaction;
+    IDBDatabase.prototype.transaction = function (stores, mode) {
+      var w = mode === 'readwrite', t;
+      try { t = tx.apply(this, arguments); } catch (e) { if (!e || e.name !== 'NotFoundError') tell(w ? 'save' : 'load'); throw e; }
+      t.addEventListener('abort', function () { if (t.error) tell(w ? 'save' : 'load'); });
+      if (!w) t.addEventListener('error', function () { tell('load'); });
+      return t;
+    };
+    var op = IDBFactory.prototype.open;
+    IDBFactory.prototype.open = function () { var q = op.apply(this, arguments); q.addEventListener('error', function () { if (q.error && q.error.name !== 'AbortError') tell('load'); }); return q; };
+  } catch (e) {}
+  try {
+    var set = Storage.prototype.setItem;
+    Storage.prototype.setItem = function () { try { return set.apply(this, arguments); } catch (e) { tell('save'); throw e; } };
+  } catch (e) {}
+})();
+</script>
+
 <div class="nav">
   <div class="title" id="navTitle">メディゴール</div>
   <button class="icon-btn" id="setBtn" aria-label="設定"><svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
@@ -248,7 +290,7 @@
 <script>
 (() => {
   'use strict';
-  const APP_VERSION = '1.7.1';
+  const APP_VERSION = '1.8.0';
   const DB_NAME = 'medigoal-db', STORE = 'kv', KEY = 'main';
   const $ = (id) => document.getElementById(id);
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -274,13 +316,21 @@
       q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error);
     });
   }
-  const idbGet = () => new Promise((res) => { try { const q = db.transaction(STORE).objectStore(STORE).get(KEY); q.onsuccess = () => res(q.result || null); q.onerror = () => res(null); } catch (_) { res(null); } });
-  const idbPut = (v) => new Promise((res) => { try { const t = db.transaction(STORE, 'readwrite'); t.objectStore(STORE).put(v, KEY); t.oncomplete = () => res(true); t.onerror = () => res(false); } catch (_) { res(false); } });
+  const idbGet = () => new Promise((res, rej) => { const r = db.transaction(STORE).objectStore(STORE).get(KEY); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+  const idbPut = (v) => new Promise((res, rej) => { const t = db.transaction(STORE, 'readwrite'); t.objectStore(STORE).put(v, KEY); t.oncomplete = () => res(true); t.onerror = t.onabort = () => rej(t.error); });
 
   // data = { settings:{name,unit,target,start,before}, plan:{date:0-3}, actual:{date:0-3}, updatedAt }
   const blank = () => ({ settings: { name: '', unit: '錠', target: 0, start: todayISO(), before: 0, offDays: [] }, plan: {}, actual: {}, stock: null, visits: {}, closed: {}, memos: [], updatedAt: 0 });
   let data = blank();
-  async function save() { data.updatedAt = Date.now(); await idbPut(data); }
+  // 読みこめなかったときに、空のデータで上書きしないための印。読みこめるまで保存しない
+  let loaded = false;
+  async function loadMain() {
+    for (let i = 0; i < 3; i++) {
+      try { db = await openDB(); const v = await idbGet(); loaded = true; return v; } catch (_) { await new Promise((r) => setTimeout(r, 250 * (i + 1))); }
+    }
+    svFail('load'); throw new Error('load');
+  }
+  async function save() { if (!loaded) { svFail('load'); throw new Error('not loaded'); } data.updatedAt = Date.now(); await idbPut(data); }
 
   // ---------- 計算 ----------
   // 過去の未入力日は「予定どおり飲んだ」扱い。今日は実績があれば実績、なければ予定。
@@ -338,7 +388,7 @@
     await save(); render(); toast(`予定${slot()}に切り替えました`);
   }
   async function dropAlt() {
-    if (!confirm(`予定${otherSlot()}を消して、使用中の予定${slot()}だけにしますか？（実績は残ります）`)) return;
+    if (!(await uiAsk(`予定${otherSlot()}を消して、使用中の予定${slot()}だけにしますか？（実績は残ります）`, '消す'))) return;
     delete data.planAlt; delete data.planSlot; await save(); render(); toast('予定を1つにしました');
   }
   function compareHTML(c, u) {
@@ -580,6 +630,37 @@
   }
 
   // ---------- シート ----------
+  // ---------- 確認の画面とバックアップ（全アプリ共通の作法） ----------
+  // ホーム画面から開くと confirm() が出ないことがあるので、自前で出す
+  const uiAsk = (msg, yes, sub, no) => new Promise((res) => {
+    const bg = document.createElement('div'); bg.className = 'dlg-bg';
+    bg.innerHTML = '<div class="dlg" role="dialog"><p></p><small></small><div><button data-v="0"></button><button class="y" data-v="1"></button></div></div>';
+    bg.querySelector('p').textContent = msg; bg.querySelector('small').textContent = sub || '';
+    const [n, y] = bg.querySelectorAll('button'); n.textContent = no || 'やめる'; y.textContent = yes; if (/消す/.test(yes)) y.classList.add('del');
+    bg.onclick = (e) => { const b = e.target.closest('[data-v]'); if (b) { bg.remove(); res(b.dataset.v === '1'); } };
+    document.body.appendChild(bg);
+  });
+  const BK_KEY = 'medigoal.lastBackupAt';
+  function bkText() { let t = 0; try { t = Number(localStorage.getItem(BK_KEY)) || 0; } catch (_) {} if (!t) return 'まだ一度もバックアップしていません。'; const d = Math.floor((Date.now() - t) / 86400000); return d ? `前回のバックアップから ${d}日` : '前回のバックアップ：今日'; }
+  async function bkSave(app, text) {
+    const n = new Date(), p = (x) => String(x).padStart(2, '0'), name = `${app}_${n.getFullYear()}-${p(n.getMonth() + 1)}-${p(n.getDate())}.json`;
+    if (navigator.maxTouchPoints > 0) {
+      try {
+        const file = new File([text], name, { type: 'application/json' });
+        if (navigator.canShare && navigator.share && navigator.canShare({ files: [file] })) { await navigator.share({ files: [file] }); return 'ok'; }
+      } catch (e) { if (e && e.name === 'AbortError') return (await uiAsk('バックアップは保存できましたか？', '保存できた', '保存できていれば、今日の日付を記録します。', 'やめた')) ? 'ok' : 'cancel'; }   // iPhoneは保存できても「キャンセル」と返すことがある
+    }
+    const url = URL.createObjectURL(new Blob([text], { type: 'application/json' })), a = document.createElement('a');
+    a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 1500);
+    return 'ok';
+  }
+  async function bkExport(app, obj) {
+    if (await bkSave(app, JSON.stringify(obj, null, 1)) !== 'ok') return;
+    try { localStorage.setItem(BK_KEY, String(Date.now())); } catch (_) {}
+    if (window.bkNudgeMark) window.bkNudgeMark();
+    closeSheet(); toast('書き出しました');
+  }
+
   function openSheet(html) {
     $('sheet').innerHTML = `<div class="grab"></div>${html}`;
     $('scrim').classList.add('on'); $('sheet').classList.add('on');
@@ -698,7 +779,7 @@
     };
     if ($('bClear')) $('bClear').onclick = async () => {
       if (!ready()) return;
-      if (!confirm(`${mdw(from)}〜${mdw(to)} の予定を消しますか？（実績は残ります）`)) return;
+      if (!(await uiAsk(`${mdw(from)}〜${mdw(to)} の予定を消しますか？（実績は残ります）`, '消す'))) return;
       const p = work(); for (let d = from; d <= to; d = addDays(d, 1)) delete p[d];
       store(p); await save(); closeSheet(); render(); toast('予定を消しました');
     };
@@ -772,7 +853,7 @@
       await save(); closeSheet(); renderMemos();
     };
     $('eDel').onclick = async () => {
-      if (!confirm('このメモを消しますか？')) return;
+      if (!(await uiAsk('このメモを消しますか？', '消す'))) return;
       data.memos = data.memos.filter(x => x.id !== id);
       await save(); closeSheet(); renderMemos();
     };
@@ -793,8 +874,9 @@
       <div class="hint">選んだ曜日はカレンダーで斜線になり、「もらいに行く期限」はその前の行ける日になります。祝日などの休診日は、カレンダーの日をタップして入れられます。</div>
       <button class="save" id="sSave">保存する</button>
       <div class="lbl">バックアップ</div>
-      <button class="sub-btn" id="sExp">書き出す（JSON）</button>
-      <button class="sub-btn" id="sImp">取りこむ</button>
+      <button class="sub-btn" id="sExp">データを書き出す（バックアップ）</button>
+      <button class="sub-btn" id="sImp">データを取り込む</button>
+      <div class="hint">${bkText()}<br>記録はこの端末の中だけに保存されます。</div>
       <input type="file" id="sFile" accept="application/json,.json" hidden>
       <div class="ver">メディゴール v${APP_VERSION}</div>`);
     $('sUnit').oninput = () => { $('sU').textContent = $('sUnit').value || '錠'; $('sU2').textContent = $('sUnit').value || '錠'; };
@@ -818,13 +900,7 @@
   $('setBtn').onclick = openSettings;
 
   // ---------- バックアップ ----------
-  function exportJSON() {
-    const out = { app: 'medigoal', version: APP_VERSION, exportedAt: new Date().toISOString(), data };
-    const blob = new Blob([JSON.stringify(out, null, 1)], { type: 'application/json' });
-    const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
-    a.download = `メディゴール_${todayISO()}.json`; document.body.appendChild(a); a.click(); a.remove();
-    setTimeout(() => URL.revokeObjectURL(a.href), 2000); toast('書き出しました');
-  }
+  const exportJSON = () => bkExport('メディゴール', { app: 'medigoal', version: APP_VERSION, exportedAt: new Date().toISOString(), data });
   const okMap = (m) => { const o = {}; if (m && typeof m === 'object') for (const [k, v] of Object.entries(m)) if (/^\d{4}-\d{2}-\d{2}$/.test(k) && [0, 1, 2, 3].includes(v)) o[k] = v; return o; };
   const okVisits = (m) => { const o = {}; if (m && typeof m === 'object') for (const [k, v] of Object.entries(m)) if (/^\d{4}-\d{2}-\d{2}$/.test(k)) o[k] = v && +v.amt > 0 ? { amt: +v.amt } : {}; return o; };
   async function importJSON(file) {
@@ -832,7 +908,7 @@
       const j = JSON.parse(await file.text());
       const d = j && j.app === 'medigoal' ? j.data : null;
       if (!d || !d.settings) { toast('メディゴールのバックアップではありません'); return; }
-      if (!confirm('いまのデータをバックアップの内容で置きかえますか？')) return;
+      if (!(await uiAsk('いまのデータをバックアップの内容で置きかえますか？', '置きかえる'))) return;
       const s = d.settings;
       data = { settings: { name: String(s.name || ''), unit: String(s.unit || '錠'), target: +s.target || 0, start: /^\d{4}-\d{2}-\d{2}$/.test(s.start) ? s.start : todayISO(), before: +s.before || 0,
           offDays: Array.isArray(s.offDays) ? s.offDays.filter(x => Number.isInteger(x) && x >= 0 && x <= 6) : [] },
@@ -851,7 +927,7 @@
 
   // ---------- 起動 ----------
   (async () => {
-    try { db = await openDB(); const v = await idbGet(); if (v && v.settings) { data = { ...blank(), ...v }; if (!data.visits) data.visits = {}; } } catch (_) {}
+    try { const v = await loadMain(); if (v && v.settings) { data = { ...blank(), ...v }; if (!data.visits) data.visits = {}; } } catch (_) {}
     render();
     if (tab === 'memo') setTab('memo');
   })();
@@ -871,6 +947,29 @@
       } catch (e) {}
     });
   }
+})();
+</script>
+<script>
+/* バックアップのお知らせ：前回から30日たったら、画面の上にそっと出す（×で7日おやすみ） */
+(function () {
+  var KEYS = ["medigoal.lastBackupAt"], OWN = "medigoal.bkNudge", DAY = 86400000;
+  function num(k) { try { var v = localStorage.getItem(k); if (!v) return 0; var n = Number(v); if (n) return n; var o = JSON.parse(v); return (o && (o.at || o.lastAt)) || 0; } catch (e) { return 0; } }
+  function last() { var m = 0; KEYS.concat([OWN]).forEach(function (k) { m = Math.max(m, num(k)); }); return m; }
+  window.bkNudgeMark = function () { try { localStorage.setItem(OWN, String(Date.now())); } catch (e) {} var el = document.getElementById('bk-nudge'); if (el) el.remove(); };
+  function show() {
+    var now = Date.now(), first = num(OWN + '.first'), snooze = num(OWN + '.snooze');
+    if (!first) { try { localStorage.setItem(OWN + '.first', String(now)); } catch (e) {} first = now; }
+    if (snooze && now < snooze) return;
+    var t = last(), days = Math.floor((now - (t || first)) / DAY);
+    if (days < 30) return;
+    var el = document.createElement('div'); el.id = 'bk-nudge';
+    el.setAttribute('style', 'position:fixed;left:12px;right:12px;margin:0 auto;width:fit-content;top:calc(env(safe-area-inset-top,0px) + 10px);z-index:8000;display:flex;align-items:center;gap:8px;max-width:calc(100vw - 24px);padding:8px 8px 8px 14px;border-radius:999px;background:rgba(28,28,30,.92);color:#fff;font:600 13px/1.4 -apple-system,BlinkMacSystemFont,"Hiragino Sans",sans-serif;box-shadow:0 6px 20px rgba(0,0,0,.18);-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px)');
+    var msg = t ? ('前回のバックアップから' + days + '日。設定から書き出しておくと安心です') : 'まだバックアップがありません。設定から書き出しておくと安心です';
+    el.innerHTML = '<span>💾</span><span style="flex:1">' + msg + '</span><button type="button" aria-label="閉じる" style="flex:none;width:26px;height:26px;border-radius:50%;border:0;background:rgba(255,255,255,.16);color:#fff;font-size:14px;line-height:1;cursor:pointer">×</button>';
+    el.querySelector('button').onclick = function () { try { localStorage.setItem(OWN + '.snooze', String(Date.now() + 7 * DAY)); } catch (e) {} el.remove(); };
+    document.body.appendChild(el);
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', function () { setTimeout(show, 1200); }); else setTimeout(show, 1200);
 })();
 </script>
 </body>
